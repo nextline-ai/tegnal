@@ -75,8 +75,14 @@ class BooruStore extends ChangeNotifier implements SmartFolderLibrary {
   BooruStore({String? path, required this.preferences, BooruCredentialStore? credentials})
     : database = path == null ? SqlDatabase.inMemory() : SqlDatabase.open(path),
       credentials = credentials ?? MemoryCredentialStore() {
-    migrator.migrate(database);
-    reload();
+    try {
+      migrator.migrate(database);
+      reload();
+    } catch (_) {
+      // As AppDatabase.open: a file that cannot be opened is not held open, or Windows cannot replace or delete it.
+      database.close();
+      rethrow;
+    }
   }
 
   BooruStore.inMemory({AppPreferences? preferences}) : this(preferences: preferences ?? AppPreferences.memory());

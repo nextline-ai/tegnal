@@ -35,7 +35,7 @@ class DesktopSignInError implements Exception {
 /// Google sign-in for Windows and Linux, which have no Google Sign-In SDK: Google's flow for installed apps. The system
 /// browser opens Google's consent page, Google sends the code back to a one-time server on 127.0.0.1 (a random port),
 /// and PKCE (S256) plus a random state make sure the code is ours. The refresh token and the account's id and email are
-/// kept in the computer's own secure storage (Windows Credential Manager, the Linux keyring); access tokens stay in
+/// kept in the computer's own secure storage (a DPAPI-encrypted file on Windows, the keyring on Linux); access tokens stay in
 /// memory and are renewed shortly before they run out. Uses the "Desktop app" OAuth client, whose secret Google
 /// distributes with the app (`docs/android/google-drive-setup.md`).
 class DesktopGoogleAuth {

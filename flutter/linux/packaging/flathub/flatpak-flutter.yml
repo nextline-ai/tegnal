@@ -1,0 +1,168 @@
+# Input for flatpak-flutter (https://github.com/TheAppgineer/flatpak-flutter), which turns it into
+# the offline build manifest Flathub builds: work.nextline.tegnal.yml plus generated/.
+# Regenerate after every release (new tag + commit below, or a pubspec.lock change):
+#   python3 flatpak-flutter.py flatpak-flutter.yml
+# See README.md next to this file.
+id: work.nextline.tegnal
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.llvm22
+
+command: tegnal
+
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --share=network
+  - --device=dri
+  # Site sign-ins are kept with libsecret. It uses the Secret portal where the desktop has one,
+  # and the keyring (GNOME Keyring, KWallet, KeePassXC) directly where it doesn't.
+  - --talk-name=org.freedesktop.secrets
+  # Downloads go to Downloads/TEGNAL unless a folder is picked (then through the file chooser portal).
+  # Without this the sandbox has no Downloads folder: they'd land in its private home and be lost.
+  - --filesystem=xdg-download/TEGNAL:create
+
+cleanup:
+  - /lib/pkgconfig
+  - /lib/*.la
+  - /include
+
+modules:
+  # libmpv for media_kit (video playback), as Flathub's other media_kit apps build it.
+  - name: mpv
+    buildsystem: meson
+    config-opts:
+      - -Dlibmpv=true
+      - -Dcplayer=false
+      - -Dbuild-date=false
+      - -Dmanpage-build=disabled
+      - -Dvaapi=enabled
+      - -Dpulse=enabled
+      - -Dalsa=enabled
+      - -Duchardet=enabled
+    cleanup:
+      - /share
+    sources:
+      - type: git
+        url: https://github.com/mpv-player/mpv.git
+        tag: v0.42.0
+        commit: b0841e8c4d156b8403dc1876c4cbd9011eb583f3
+        x-checker-data:
+          type: git
+          tag-pattern: ^v([\d.]+)$
+    modules:
+      - shared-modules/luajit/luajit.json
+      - name: libass
+        config-opts:
+          - --enable-shared
+          - --disable-static
+        sources:
+          - type: git
+            url: https://github.com/libass/libass.git
+            tag: 0.17.5
+            commit: 4a05d8127f525943ebf45fdc6497c9e665947f0d
+            x-checker-data:
+              type: git
+              tag-pattern: ^([\d.]+)$
+      - name: uchardet
+        buildsystem: cmake-ninja
+        config-opts:
+          - -DCMAKE_BUILD_TYPE=Release
+          - -DBUILD_BINARY=OFF
+          - -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+        cleanup:
+          - /lib/*.a
+          - /share
+        sources:
+          - type: archive
+            url: https://www.freedesktop.org/software/uchardet/releases/uchardet-0.0.8.tar.xz
+            sha256: e97a60cfc00a1c147a674b097bb1422abd9fa78a2d9ce3f3fdcc2e78a34ac5f0
+            x-checker-data:
+              type: html
+              url: https://www.freedesktop.org/software/uchardet/releases/
+              version-pattern: uchardet-(\d+\.\d+\.\d+)\.tar\.xz
+              url-template: https://www.freedesktop.org/software/uchardet/releases/uchardet-$version.tar.xz
+      - name: libplacebo
+        buildsystem: meson
+        config-opts:
+          - -Dvulkan=enabled
+          - -Dshaderc=enabled
+        sources:
+          - type: git
+            url: https://code.videolan.org/videolan/libplacebo.git
+            tag: v7.387.0
+            commit: 275f7dea27924cdd34ab2e6c20e448b6bc4fab65
+            x-checker-data:
+              type: git
+              tag-pattern: ^v([\d.]+)$
+
+  - name: tegnal
+    buildsystem: simple
+    subdir: flutter
+    build-options:
+      arch:
+        x86_64:
+          env:
+            BUNDLE_PATH: build/linux/x64/release/bundle
+        aarch64:
+          env:
+            BUNDLE_PATH: build/linux/arm64/release/bundle
+      append-path: /usr/lib/sdk/llvm22/bin:/run/build/tegnal/flutter/flutter/bin
+      env:
+        CC: clang
+        CXX: clang++
+        PUB_CACHE: /run/build/tegnal/.pub-cache
+    build-commands:
+      # The version shown in the app comes from pubspec.yaml ("version: 1.8.4+36").
+      # Google Drive sync uses the desktop OAuth client. Google treats an installed app's client
+      # secret as public (it ships inside every copy of the app), so it can sit in this manifest;
+      # the CI builds pass the same values from GitHub secrets.
+      - |
+        version=$(grep -m1 '^version:' pubspec.yaml | cut -d' ' -f2)
+        flutter build linux --release --no-pub \
+          --dart-define=TEGNAL_VERSION=${version%%+*} --dart-define=TEGNAL_BUILD=${version##*+} \
+          --dart-define=GOOGLE_DESKTOP_CLIENT_ID=REPLACE_WITH_GOOGLE_DESKTOP_CLIENT_ID \
+          --dart-define=GOOGLE_DESKTOP_CLIENT_SECRET=REPLACE_WITH_GOOGLE_DESKTOP_CLIENT_SECRET
+      # The bundle keeps data/icons: the runner sets its window icon from there.
+      - mkdir -p /app/bin && cp -a ${BUNDLE_PATH}/. /app/bin/
+      - rm -rf /app/bin/data/applications
+      - install -Dm644 linux/runner/resources/${FLATPAK_ID}.desktop -t /app/share/applications/
+      - install -Dm644 linux/packaging/${FLATPAK_ID}.metainfo.xml -t /app/share/metainfo/
+      - |
+        for size in 64 128 256 512; do
+          install -Dm644 linux/packaging/icons/${size}x${size}/${FLATPAK_ID}.png -t /app/share/icons/hicolor/${size}x${size}/apps/
+        done
+    sources:
+      - type: git
+        url: https://github.com/nextline-ai/tegnal.git
+        tag: REPLACE_WITH_RELEASE_TAG
+        commit: REPLACE_WITH_RELEASE_COMMIT
+
+      # Use SQLite from the runtime instead of downloading package:sqlite3's prebuilt library.
+      - type: patch
+        path: sqlite3-system-library.patch
+
+      # media_kit_libs_linux downloads mimalloc while CMake configures; place it where it looks.
+      - type: file
+        only-arches:
+          - x86_64
+        url: https://github.com/microsoft/mimalloc/archive/refs/tags/v2.1.2.tar.gz
+        sha256: 2b1bff6f717f9725c70bf8d79e4786da13de8a270059e4ba0bdd262ae7be46eb
+        dest: flutter/build/linux/x64/release
+        dest-filename: mimalloc-2.1.2.tar.gz
+      - type: file
+        only-arches:
+          - aarch64
+        url: https://github.com/microsoft/mimalloc/archive/refs/tags/v2.1.2.tar.gz
+        sha256: 2b1bff6f717f9725c70bf8d79e4786da13de8a270059e4ba0bdd262ae7be46eb
+        dest: flutter/build/linux/arm64/release
+        dest-filename: mimalloc-2.1.2.tar.gz
+
+      - type: git
+        url: https://github.com/flutter/flutter.git
+        tag: 3.50.0
+        dest: flutter/flutter

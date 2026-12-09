@@ -354,15 +354,20 @@ class HelloSplitProxy {
       if (website == null || replies == null) return;
 
       Future<void> forward(StreamIterator<Uint8List> from, Socket to) async {
-        while (await from.moveNext()) {
-          to.add(from.current);
-          await to.flush();
+        try {
+          while (await from.moveNext()) {
+            to.add(from.current);
+            await to.flush();
+          }
+        } on Object {
+          // A side that hangs up ends the tunnel.
         }
-        await to.close();
       }
 
-      // Both directions run until each side has said everything.
-      await Future.wait([forward(incoming, website), forward(replies, client)]);
+      // The tunnel lasts until either side has said everything; what was sent is flushed, then both sockets go
+      // (in `finally`). A half-close, `close()` while the other way still reads, is not always seen on Windows,
+      // and the tunnel would then stay open after the website has hung up.
+      await Future.any([forward(incoming, website), forward(replies, client)]);
     } on Object {
       // A side that hangs up ends the tunnel.
     } finally {

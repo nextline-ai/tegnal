@@ -18,7 +18,7 @@ abstract interface class SecureStorage {
 }
 
 /// Android Keystore-wrapped storage (`flutter_secure_storage`), the app's keychain; on a computer the
-/// system's own (Windows Credential Manager, the Linux Secret Service). A Linux desktop without a
+/// system's own (on Windows a file encrypted with DPAPI for the Windows user, on Linux the Secret Service). A Linux desktop without a
 /// Secret Service (no keyring daemon) gets [OwnerOnlyFileStorage] instead: asking libsecret there
 /// aborts the whole app from native code.
 class KeystoreStorage implements SecureStorage {
@@ -56,17 +56,29 @@ class KeystoreStorage implements SecureStorage {
 abstract final class LinuxSecretService {
   static const name = 'org.freedesktop.secrets';
 
-  /// Inside Flatpak libsecret keeps secrets through the portal, which is always there. Elsewhere the
-  /// service must be running or startable on the session bus.
+  /// The desktop portal, whose Secret interface gives a sandboxed libsecret the key to its own store.
+  static const portal = 'org.freedesktop.portal.Desktop';
+
+  /// The service must be running or startable on the session bus. Inside Flatpak libsecret also
+  /// works without it when the desktop has a Secret portal (it then keeps an encrypted file in the
+  /// app's data); not every desktop has one.
   static Future<bool> reachable({Map<String, String>? environment, DBusClient Function()? bus}) async {
     final env = environment ?? Platform.environment;
-    if (env.containsKey('FLATPAK_ID')) return true;
+    final sandboxed = env.containsKey('FLATPAK_ID');
     if ((env['DBUS_SESSION_BUS_ADDRESS'] ?? '').isEmpty && bus == null) return false;
     DBusClient? client;
     try {
-      client = (bus ?? DBusClient.session)();
+      // The bus named by the environment checked above, not necessarily this process's own.
+      client = bus?.call() ?? DBusClient(DBusAddress(env['DBUS_SESSION_BUS_ADDRESS']!));
       final session = client;
-      return await (() async => await session.nameHasOwner(name) || (await session.listActivatableNames()).contains(name))().timeout(const Duration(seconds: 3));
+      return await (() async {
+        if (await session.nameHasOwner(name) || (await session.listActivatableNames()).contains(name)) return true;
+        if (!sandboxed) return false;
+        // Throws when the desktop's portal has no Secret interface.
+        await DBusRemoteObject(session, name: portal, path: DBusObjectPath('/org/freedesktop/portal/desktop'))
+            .getProperty('org.freedesktop.portal.Secret', 'version');
+        return true;
+      })().timeout(const Duration(seconds: 3));
     } on Object {
       return false;
     } finally {
