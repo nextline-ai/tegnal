@@ -70,12 +70,32 @@
 
   <launchable type="desktop-id">work.nextline.tegnal.desktop</launchable>
 
-  <!-- TODO before submitting: desktop screenshots at 16:9, hosted at a stable URL
-       (for example the GitHub repository's .github/assets/). Flathub requires at least one. -->
+  <!-- 1600x900 captures of the release build with the store's sample pictures and comics,
+       served from the public repository at the release tag (.github/assets/desktop/). -->
   <screenshots>
     <screenshot type="default">
-      <caption>Comics library</caption>
-      <image>https://raw.githubusercontent.com/nextline-ai/tegnal/main/.github/assets/desktop/linux-1.png</image>
+      <caption>Home: choose viewing or learning mode</caption>
+      <image type="source" width="1600" height="900">https://raw.githubusercontent.com/nextline-ai/tegnal/linux-v1.8.4/.github/assets/desktop/01-home.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Comics from a folder on this computer</caption>
+      <image type="source" width="1600" height="900">https://raw.githubusercontent.com/nextline-ai/tegnal/linux-v1.8.4/.github/assets/desktop/02-comics-feed.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Reading two pages side by side</caption>
+      <image type="source" width="1600" height="900">https://raw.githubusercontent.com/nextline-ai/tegnal/linux-v1.8.4/.github/assets/desktop/03-comics-reader.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Image mode: a folder of pictures</caption>
+      <image type="source" width="1600" height="900">https://raw.githubusercontent.com/nextline-ai/tegnal/linux-v1.8.4/.github/assets/desktop/04-images-grid.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The image viewer and its menu</caption>
+      <image type="source" width="1600" height="900">https://raw.githubusercontent.com/nextline-ai/tegnal/linux-v1.8.4/.github/assets/desktop/05-image-viewer.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Settings, with the settings assistant</caption>
+      <image type="source" width="1600" height="900">https://raw.githubusercontent.com/nextline-ai/tegnal/linux-v1.8.4/.github/assets/desktop/06-settings.png</image>
     </screenshot>
   </screenshots>
 
