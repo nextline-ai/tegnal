@@ -849,13 +849,13 @@ class GlassIconToolbarButton extends StatelessWidget {
   );
 }
 
-/// The Android privacy policy linked from the Play listing, in the app language
-/// (its Korean part for Korean, its English part otherwise).
+/// The privacy policy linked from the store listing (Android's, or the desktop one on Windows and
+/// Linux), in the app language (its Korean part for Korean, its English part otherwise).
 class PrivacyPolicyPage extends StatelessWidget {
   const PrivacyPolicyPage({super.key});
 
   static Future<String> _load() async {
-    final text = await rootBundle.loadString('assets/legal/privacy-policy-android.md');
+    final text = await rootBundle.loadString('assets/legal/privacy-policy-${AppPlatform.isDesktop ? 'desktop' : 'android'}.md');
     final english = text.indexOf('\n# English');
     final part = L10n.language == 'ko' ? text.substring(0, english < 0 ? text.length : english) : text.substring(english < 0 ? 0 : english + 1);
     // Plain text, as the native screen shows its policy: headings and emphasis lose their markers.
